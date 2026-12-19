@@ -1,0 +1,21 @@
+{
+  "name": "mission-control",
+  "displayName": "Mission Control",
+  "version": "1.0.0",
+  "description": "多智能体会话时光机 & Skill 自动蒸馏台：0 API 成本解析本地 transcript.jsonl，跨目录拼装父子会话树、还原异步子代理真实耗时与全树 Token 占比，定位报错热点与返工文件，并免拖拽一键洗净试错蒸馏标准 SKILL.md。",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Leo-luxy",
+    "url": "https://github.com/Leo-luxy"
+  },
+  "homepage": "https://github.com/Leo-luxy/agy-mission-control",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Leo-luxy/agy-mission-control"
+  },
+  "suggestedPrompts": [
+    "打开 Mission Control 查看当前会话的多智能体时序与 Token 归因",
+    "查看本次会话有哪些报错重试热点和反复返工文件",
+    "帮我把当前会话跑通的操作蒸馏成一个可复用的 SKILL.md"
+  ]
+}
