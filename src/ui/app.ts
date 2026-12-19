@@ -704,7 +704,8 @@ async function saveDraftZeroToken(): Promise<void> {
 
 async function runBackgroundDistill(): Promise<void> {
   if (!trace) return;
-  const caps = app.getHostCapabilities();
+  errorMsg = '';
+  notice = '';
   const payload = [
     `请根据以下已洗净试错的黄金轨迹，直接调用 \`mission_save_skill\` 泛化并安装标准 SKILL.md（不要追问用户）：`,
     `- skillName: ${skillNameDraft.trim() || trace.skillName}`,
@@ -718,24 +719,44 @@ async function runBackgroundDistill(): Promise<void> {
     .filter(Boolean)
     .join('\n');
 
+  let dispatched = false;
+  // 第 1 级：直接尝试拉起独立轻量后台会话（不以 caps?.message 前置拦截）
   try {
-    if (caps?.message) {
-      await app.sendMessage({
+    const resNew: any = await app.sendMessage({
+      role: 'user',
+      content: [{ type: 'text', text: payload }],
+      _meta: { 'com.google.antigravity/message': { target: 'new' } },
+    } as any);
+    if (!resNew?.isError) {
+      dispatched = true;
+      notice = '已派发至独立轻量后台会话泛化安装。';
+    }
+  } catch {
+    // 自动降级至当前会话
+  }
+
+  // 第 2 级：尝试向当前所属会话发送
+  if (!dispatched) {
+    try {
+      const resCur: any = await app.sendMessage({
         role: 'user',
         content: [{ type: 'text', text: payload }],
-        _meta: { 'com.google.antigravity/message': { target: 'new' } },
-      } as any);
-      notice = '已派发至独立轻量后台会话泛化安装。';
-    } else if (caps?.updateModelContext) {
-      await app.updateModelContext({
-        content: [{ type: 'text', text: payload, _meta: { 'com.google.antigravity/ui': { label: `蒸馏 Skill：${skillNameDraft || trace.skillName}` } } }],
       });
-      notice = '已附着精简黄金轨迹到下条消息。';
-    } else {
-      notice = '当前视图无对话权限，请点击左侧「0-Token 直接安装」。';
+      if (!resCur?.isError) {
+        dispatched = true;
+        notice = '已发送至当前会话执行泛化安装。';
+      }
+    } catch {
+      // 自动降级至 0-Token 本地直装
     }
-  } catch (err: any) {
-    errorMsg = String(err?.message || err);
+  }
+
+  // 第 3 级：无对话通道时自动无缝完成 0-Token 落盘安装，无需用户再点其他按钮
+  if (!dispatched) {
+    await saveDraftZeroToken();
+    if (!errorMsg && notice) {
+      notice = `当前视图未关联对话，已自动为您 0-Token 安装完成（${notice.replace(/^已 0-Token 安装至\s*/, '')}）。`;
+    }
   }
   render();
 }
