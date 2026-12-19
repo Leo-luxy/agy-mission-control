@@ -1,8 +1,6 @@
 <div align="center">
 
-<h1>Mission Control</h1>
-
-<p><strong>Zero-API-Cost Multi-Agent Topology Observability, Live Terminal Tracker &amp; <code>SKILL.md</code> Distiller for Google Antigravity 2.0</strong></p>
+<img src="docs/images/banner.svg" alt="Mission Control for Antigravity" width="100%" />
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
@@ -18,6 +16,23 @@
 </div>
 
 **Mission Control** is a native **Google Antigravity 2.0 MCP App** (`@modelcontextprotocol/ext-apps`) that parses local `transcript.jsonl` logs at **zero external API cost**. It stitches multi-level parent/child subagent DAGs across brain directories, renders distinct phase-specific animations with instant `0ms` stillness on completion, tracks live background terminal progress, and distills clean, retry-free workflows into standard `SKILL.md` skills.
+
+---
+
+## Sidebar Preview
+
+<div align="center">
+
+**Light Mode · Multi-Agent Cluster Topology & Live Background Terminal Progress**
+<img src="docs/images/topology-terminal-light.png" alt="Mission Control Topology & Terminal Progress" width="820" />
+
+**Light Mode · 6-Stage Shimmer Legend & Timeline Waterfall**
+<img src="docs/images/shimmer-timeline-light.png" alt="Mission Control Shimmer Legend & Timeline" width="820" />
+
+**Dark Mode · Retry-Free `SKILL.md` Distiller & Dependency Detection**
+<img src="docs/images/distiller-dark.png" alt="Mission Control Dark SKILL.md Distiller" width="820" />
+
+</div>
 
 ---
 

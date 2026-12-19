@@ -1,0 +1,94 @@
+<svg width="1200" height="300" viewBox="0 0 1200 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D1021" />
+      <stop offset="52%" stop-color="#141830" />
+      <stop offset="100%" stop-color="#0F1C2A" />
+    </linearGradient>
+    <radialGradient id="glow1" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(215 150) rotate(20) scale(365 225)">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glow2" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 115) rotate(-14) scale(410 225)">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="edgeGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#818CF8" />
+      <stop offset="55%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="1200" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.5" />
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.42" />
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(148, 163, 184, 0.06)" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="300" rx="20" fill="url(#bg)" />
+  <rect width="1200" height="300" rx="20" fill="url(#grid)" />
+  <rect width="1200" height="300" rx="20" fill="url(#glow1)" />
+  <rect width="1200" height="300" rx="20" fill="url(#glow2)" />
+  <rect x="0.75" y="0.75" width="1198.5" height="298.5" rx="19.25" stroke="url(#borderGrad)" stroke-width="1.5" />
+
+  <!-- Left Multi-Agent DAG Emblem -->
+  <g transform="translate(88, 62)">
+    <rect x="0" y="0" width="212" height="176" rx="18" fill="rgba(13, 17, 30, 0.88)" stroke="url(#borderGrad)" stroke-width="1.5" />
+
+    <!-- Bezier Edges -->
+    <path d="M 106 56 C 106 76 46 72 46 92" stroke="#818CF8" stroke-width="2" stroke-dasharray="4 3" fill="none" />
+    <path d="M 106 56 L 106 92" stroke="#F59E0B" stroke-width="2" fill="none" />
+    <path d="M 106 56 C 106 76 166 72 166 92" stroke="#10B981" stroke-width="2" fill="none" opacity="0.8" />
+
+    <!-- Root Node -->
+    <rect x="64" y="20" width="84" height="36" rx="9" fill="rgba(99, 102, 241, 0.2)" stroke="#818CF8" stroke-width="1.5" />
+    <circle cx="80" cy="38" r="4" fill="#A5B4FC" />
+    <text x="90" y="42" fill="#E0E7FF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="11" font-weight="700">Root</text>
+
+    <!-- Child 1: Shimmering Coding -->
+    <rect x="18" y="92" width="54" height="34" rx="8" fill="rgba(56, 189, 248, 0.16)" stroke="#38BDF8" stroke-width="1.4" />
+    <circle cx="30" cy="109" r="3.5" fill="#38BDF8" />
+    <rect x="38" y="106" width="24" height="6" rx="3" fill="rgba(125, 211, 252, 0.65)" />
+
+    <!-- Child 2: Terminal Running -->
+    <rect x="79" y="92" width="54" height="34" rx="8" fill="rgba(245, 158, 11, 0.16)" stroke="#F59E0B" stroke-width="1.4" />
+    <circle cx="91" cy="109" r="3.5" fill="#FBBF24" />
+    <rect x="99" y="106" width="24" height="6" rx="3" fill="rgba(253, 224, 71, 0.65)" />
+
+    <!-- Child 3: Done Still -->
+    <rect x="140" y="92" width="54" height="34" rx="8" fill="rgba(16, 185, 129, 0.16)" stroke="#10B981" stroke-width="1.4" />
+    <circle cx="152" cy="109" r="3.5" fill="#34D399" />
+    <rect x="160" y="106" width="24" height="6" rx="3" fill="rgba(110, 231, 183, 0.6)" />
+
+    <!-- Bottom Terminal / Skill Strip -->
+    <rect x="18" y="138" width="176" height="22" rx="7" fill="rgba(30, 41, 59, 0.9)" stroke="rgba(148, 163, 184, 0.22)" />
+    <text x="28" y="152.5" fill="#38BDF8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700">&gt;_</text>
+    <text x="46" y="152.5" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600">Terminal · SKILL.md</text>
+  </g>
+
+  <!-- Right Title & Badges -->
+  <g transform="translate(342, 74)">
+    <rect x="0" y="0" width="232" height="26" rx="13" fill="rgba(99, 102, 241, 0.18)" stroke="rgba(129, 140, 248, 0.45)" />
+    <text x="16" y="17" fill="#C7D2FE" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12" font-weight="600" letter-spacing="0.6">ANTIGRAVITY MCP APP PLUGIN</text>
+
+    <text x="0" y="76" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="44" font-weight="700" letter-spacing="-0.8">Mission Control</text>
+    <text x="0" y="112" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="18" font-weight="400">Zero-API-Cost Multi-Agent DAG Topology · Live Terminal Tracker · SKILL.md Distiller</text>
+
+    <g transform="translate(0, 138)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="500">
+      <rect x="0" y="0" width="154" height="30" rx="8" fill="rgba(30, 41, 59, 0.88)" stroke="rgba(100, 116, 139, 0.35)" />
+      <text x="77" y="19.5" text-anchor="middle" fill="#E2E8F0">0-Token DAG Canvas</text>
+
+      <rect x="166" y="0" width="164" height="30" rx="8" fill="rgba(30, 41, 59, 0.88)" stroke="rgba(100, 116, 139, 0.35)" />
+      <text x="248" y="19.5" text-anchor="middle" fill="#E2E8F0">6-Stage Live Shimmer</text>
+
+      <rect x="342" y="0" width="148" height="30" rx="8" fill="rgba(30, 41, 59, 0.88)" stroke="rgba(100, 116, 139, 0.35)" />
+      <text x="416" y="19.5" text-anchor="middle" fill="#E2E8F0">Terminal Progress</text>
+
+      <rect x="502" y="0" width="144" height="30" rx="8" fill="rgba(16, 185, 129, 0.16)" stroke="rgba(52, 211, 153, 0.4)" />
+      <text x="574" y="19.5" text-anchor="middle" fill="#6EE7B7">SKILL.md Distiller</text>
+    </g>
+  </g>
+</svg>

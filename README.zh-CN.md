@@ -1,8 +1,6 @@
 <div align="center">
 
-<h1>Mission Control</h1>
-
-<p><strong>面向 Google Antigravity 2.0 的零 API 成本多智能体会话时光机、终端任务监控与 <code>SKILL.md</code> 自动蒸馏台</strong></p>
+<img src="docs/images/banner.svg" alt="Mission Control for Antigravity" width="100%" />
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
@@ -18,6 +16,25 @@
 </div>
 
 Antigravity 2.0 原生 **MCP App** 插件，与 `agy-quota-monitor` 互补：**0 外部 API 成本**直接解析本地 `transcript.jsonl`，跨目录拼装多级父子代理拓扑树，实时监控后台终端任务进度，支持 6 种运行环节差异化流光与完成态 `0ms` 静止，并一键洗净试错蒸馏标准 `SKILL.md`。
+
+---
+
+## 侧边栏实景预览
+
+<div align="center">
+
+**亮色模式 · 多级代理集群拓扑画布与后台终端任务实时进度/日志**
+<img src="docs/images/topology-terminal-light.png" alt="Mission Control 拓扑画布与终端进度" width="820" />
+
+**亮色模式 · 6 环节差异化流光图例与时序瀑布流**
+<img src="docs/images/shimmer-timeline-light.png" alt="Mission Control 流光图例与时序瀑布流" width="820" />
+
+**暗色模式 · 去试错 `SKILL.md` 蒸馏台与依赖识别预览**
+<img src="docs/images/distiller-dark.png" alt="Mission Control 暗色蒸馏台" width="820" />
+
+</div>
+
+---
 
 ## 核心特性
 
