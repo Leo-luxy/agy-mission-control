@@ -7,11 +7,12 @@
   <img src="https://img.shields.io/badge/Antigravity-2.0%2B-4f46e5.svg" alt="Antigravity 2.0+" />
   <img src="https://img.shields.io/badge/MCP%20App-Zero%20API%20Cost-0ea5e9.svg" alt="MCP App Zero API Cost" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-64748b.svg" alt="Cross Platform" />
+  <a href="https://www.bilibili.com/video/BV1PoUpzVEKa/"><img src="https://img.shields.io/badge/Bilibili-4K%20Demo%20Video-fb7299.svg" alt="Bilibili 4K Demo Video" /></a>
   <a href="https://www.agensi.io/r/LEOLU?to=/skills/workflow-skill-distiller-session-logs-to-clean-skill-md&utm_source=github"><img src="https://img.shields.io/badge/Agensi-Cross--Agent%20SKILL.md-7c3aed.svg" alt="Agensi Cross-Agent SKILL.md" /></a>
 </p>
 
 <p>
-  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+  <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a> · <a href="https://www.bilibili.com/video/BV1PoUpzVEKa/">Bilibili 4K Video</a> · <a href="https://leo-luxy.github.io/plugins/?tab=agy-mission-control">Live Interactive Demo</a>
 </p>
 
 </div>
