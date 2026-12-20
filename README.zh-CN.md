@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/Antigravity-2.0%2B-4f46e5.svg" alt="Antigravity 2.0+" />
   <img src="https://img.shields.io/badge/MCP%20App-零%20API%20成本-0ea5e9.svg" alt="MCP App 零 API 成本" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-64748b.svg" alt="Cross Platform" />
+  <a href="https://www.agensi.io/r/LEOLU?to=/skills/workflow-skill-distiller-session-logs-to-clean-skill-md&utm_source=github"><img src="https://img.shields.io/badge/Agensi-跨%20Agent%20通用%20SKILL.md-7c3aed.svg" alt="Agensi 跨 Agent 通用 SKILL.md" /></a>
 </p>
 
 <p>
@@ -16,6 +17,8 @@
 </div>
 
 Antigravity 2.0 原生 **MCP App** 插件，与 `agy-quota-monitor` 互补：**0 外部 API 成本**直接解析本地 `transcript.jsonl`，跨目录拼装多级父子代理拓扑树，实时监控后台终端任务进度，支持 6 种运行环节差异化流光与完成态 `0ms` 静止，并一键洗净试错蒸馏标准 `SKILL.md`。
+
+> **使用 Claude Code、Cursor、Codex CLI、Copilot 或 Gemini CLI？** 可在 Agensi 获取跨 20+ 智能体通用的独立 `SKILL.md` 版本（**Workflow Skill Distiller: Session Logs to Clean SKILL.md**）：**[直达该技能](https://www.agensi.io/r/LEOLU?to=/skills/workflow-skill-distiller-session-logs-to-clean-skill-md&utm_source=github)** · **[全部技能商店 (agensi.io/r/LEOLU)](https://www.agensi.io/r/LEOLU?to=/creators/leo-lu&utm_source=github)**
 
 ---
 

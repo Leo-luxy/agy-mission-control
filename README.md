@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/Antigravity-2.0%2B-4f46e5.svg" alt="Antigravity 2.0+" />
   <img src="https://img.shields.io/badge/MCP%20App-Zero%20API%20Cost-0ea5e9.svg" alt="MCP App Zero API Cost" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-64748b.svg" alt="Cross Platform" />
+  <a href="https://www.agensi.io/r/LEOLU?to=/skills/workflow-skill-distiller-session-logs-to-clean-skill-md&utm_source=github"><img src="https://img.shields.io/badge/Agensi-Cross--Agent%20SKILL.md-7c3aed.svg" alt="Agensi Cross-Agent SKILL.md" /></a>
 </p>
 
 <p>
@@ -16,6 +17,8 @@
 </div>
 
 **Mission Control** is a native **Google Antigravity 2.0 MCP App** (`@modelcontextprotocol/ext-apps`) that parses local `transcript.jsonl` logs at **zero external API cost**. It stitches multi-level parent/child subagent DAGs across brain directories, renders distinct phase-specific animations with instant `0ms` stillness on completion, tracks live background terminal progress, and distills clean, retry-free workflows into standard `SKILL.md` skills.
+
+> **Using Claude Code, Cursor, Codex CLI, Copilot, or Gemini CLI?** Get the standalone cross-agent `SKILL.md` edition (**Workflow Skill Distiller: Session Logs to Clean SKILL.md**) on Agensi: **[Install Skill](https://www.agensi.io/r/LEOLU?to=/skills/workflow-skill-distiller-session-logs-to-clean-skill-md&utm_source=github)** · **[All Skills (agensi.io/r/LEOLU)](https://www.agensi.io/r/LEOLU?to=/creators/leo-lu&utm_source=github)**
 
 ---
 
