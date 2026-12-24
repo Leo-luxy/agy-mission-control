@@ -9,6 +9,7 @@
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-64748b.svg" alt="Cross Platform" />
   <a href="https://www.bilibili.com/video/BV1PoUpzVEKa/"><img src="https://img.shields.io/badge/B%20站-4K%20宣传演示视频-fb7299.svg" alt="B 站 4K 宣传演示视频" /></a>
   <a href="https://www.agensi.io/r/LEOLU?to=/skills/workflow-skill-distiller-session-logs-to-clean-skill-md&utm_source=github"><img src="https://img.shields.io/badge/Agensi-跨%20Agent%20通用%20SKILL.md-7c3aed.svg" alt="Agensi 跨 Agent 通用 SKILL.md" /></a>
+  <a href="https://m8ven.ai/mcp/leo-luxy-agy-mission-control-feywft?s=readme"><img src="https://m8ven.ai/badge/mcp/leo-luxy-agy-mission-control-feywft?v=9c74a0468d6ed280e7e6837b5a2d1ec1" alt="M8ven Score" /></a>
 </p>
 
 <p>
