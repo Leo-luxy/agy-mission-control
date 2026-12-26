@@ -15,8 +15,8 @@ import { basename, dirname, join } from 'node:path';
 
 const CONV_ID_RE = /^[0-9a-fA-F-]{8,64}$/;
 const SENDER_RE = /sender=([0-9a-fA-F-]{8,64})/;
-const CHILD_CONV_RE = /"conversationId"\s*:\s*"([0-9a-fA-F-]{8,64})"/;
-const CHILD_LOG_RE = /"logAbsoluteUri"\s*:\s*"file:\/\/([^"]+)"/;
+const CHILD_CONV_RE = /(?:"conversationId"\s*:\s*"|conversationId\s*[:=]\s*["']?)([0-9a-fA-F-]{8,64})/i;
+const CHILD_LOG_RE = /(?:"logAbsoluteUri"\s*:\s*"|logAbsoluteUri\s*[:=]\s*["']?)file:\/\/([^\s"']+)/i;
 const CREATED_AT_LINE_RE = /Created At:\s*([0-9T:+\-.Z]+)/;
 const COMPLETED_AT_LINE_RE = /Completed At:\s*([0-9T:+\-.Z]+)/;
 const EXIT_CODE_RE = /Command exited with code\s+(-?\d+)/i;
@@ -26,6 +26,10 @@ const BACKGROUND_HINT_RE = /(?:still running|running in the background|backgroun
 const FILE_URI_RE = /file:\/\/(\/[^\s"'<>]+)/g;
 const DURATION_TEXT_RE = /Duration:\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(\d+(?:\.\d+)?)s/i;
 const ACTIVE_PHASE_PRIORITY = ['waiting_user', 'terminal', 'coding', 'researching', 'thinking', 'delegating'];
+const THINKING_STALE_MS = 10 * 60_000;
+const MTIME_MAX_SKEW_MS = 30 * 60_000;
+const NON_CALLBACK_SYS_RE = /(?:\bstill running\b|BROWSER_HOST_FACTS)/i;
+const CHILD_SCAN_WINDOW_MS = 48 * 3600_000;
 
 export const PHASE_META = {
   thinking: { state: 'running', label: '思考规划', shortLabel: '思考' },
@@ -629,13 +633,145 @@ function phaseResult(phase) {
   };
 }
 
+function hasRunningDescendant(node) {
+  for (const ch of node?.children || []) {
+    if (ch.state === 'running' || hasRunningSubtree(ch)) return true;
+  }
+  return false;
+}
+
+function hasRunningSubtree(node) {
+  if (!node) return false;
+  if (node.state === 'running') return true;
+  if ((node.terminalTasks || []).some((t) => t.state === 'running' && t.mode !== 'daemon')) return true;
+  return hasRunningDescendant(node);
+}
+
+function collectRunningLeafRoles(node, out = []) {
+  for (const ch of node?.children || []) {
+    const childRunningLeaves = [];
+    collectRunningLeafRoles(ch, childRunningLeaves);
+    if (childRunningLeaves.length > 0) {
+      out.push(...childRunningLeaves);
+    } else if (ch.state === 'running') {
+      out.push(ch.role || ch.id.slice(0, 6));
+    }
+  }
+  return out;
+}
+
+function formatDelegatingLabel(node) {
+  const roles = collectRunningLeafRoles(node);
+  if (roles.length === 0) {
+    const direct = (node?.children || []).filter((c) => c.state === 'running').map((c) => c.role || c.id.slice(0, 6));
+    if (direct.length === 0) return '';
+    return `等待 ${direct.length} 个子代理 · ${direct[0]}`;
+  }
+  return `等待 ${roles.length} 个子代理 · ${roles[0]}`;
+}
+
+function readTranscriptHeadRows(logPath, maxRows = 16) {
+  if (!existsSync(logPath)) return [];
+  try {
+    const raw = readFileSync(logPath, 'utf-8');
+    const rows = [];
+    const lines = raw.split(/\r?\n/);
+    for (let i = 0; i < lines.length && rows.length < maxRows; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      try {
+        const obj = JSON.parse(line);
+        obj.__lineNo = i;
+        rows.push(obj);
+      } catch {
+        // 忽略损坏行
+      }
+    }
+    return rows;
+  } catch {
+    return [];
+  }
+}
+
+function buildChildIndexByParent(brainDir, minMtimeMs = Date.now() - CHILD_SCAN_WINDOW_MS) {
+  const index = new Map();
+  if (!brainDir || !existsSync(brainDir)) return index;
+  let entries = [];
+  try {
+    entries = readdirSync(brainDir, { withFileTypes: true });
+  } catch {
+    return index;
+  }
+  for (const ent of entries) {
+    if (!ent.isDirectory() || !CONV_ID_RE.test(ent.name)) continue;
+    const logPath = join(brainDir, ent.name, '.system_generated', 'logs', 'transcript.jsonl');
+    if (!existsSync(logPath)) continue;
+    let mtimeMs = 0;
+    try {
+      mtimeMs = statSync(logPath).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (Number.isFinite(minMtimeMs) && mtimeMs < minMtimeMs) continue;
+    const head = readTranscriptHeadRows(logPath, 16);
+    if (head.length === 0 || isRootRows(head)) continue;
+    const parentId = extractParentSender(head);
+    if (!parentId || !CONV_ID_RE.test(parentId)) continue;
+    const firstSys = head.find((r) => r?.type === 'SYSTEM_MESSAGE' && typeof r.content === 'string');
+    const firstUser = head.find((r) => r?.type === 'USER_INPUT' && typeof r.content === 'string');
+    const entry = {
+      childId: ent.name,
+      mtimeMs,
+      firstUserOrSysText: String(firstUser?.content || firstSys?.content || ''),
+    };
+    const arr = index.get(parentId) || [];
+    arr.push(entry);
+    index.set(parentId, arr);
+  }
+  return index;
+}
+
+function createPlaceholderRunningChild({ childId, parentId, role, depth, dispatchMs }) {
+  const safeDispatchMs = Number.isFinite(dispatchMs) && dispatchMs > 0 ? dispatchMs : Date.now();
+  return {
+    id: childId,
+    parentId,
+    role: role || `Subagent (${childId.slice(0, 6)})`,
+    depth,
+    models: [],
+    cleanModelLabel: '',
+    latestFocus: '正在启动并初始化上下文…',
+    activeTaskLabel: '',
+    assistantTail: '',
+    lastActionLabel: '启动中',
+    state: 'running',
+    phase: 'thinking',
+    phaseLabel: PHASE_META.thinking.label,
+    phaseShortLabel: PHASE_META.thinking.shortLabel,
+    firstStepMs: safeDispatchMs,
+    lastStepMs: safeDispatchMs,
+    lastActivityMs: safeDispatchMs,
+    wallMs: Math.max(0, Date.now() - safeDispatchMs),
+    quotaElapsedMs: 0,
+    tokens: { input: 0, cacheRead: 0, output: 0, total: 0 },
+    retryCount: 0,
+    unresolvedErrorCount: 0,
+    errorCount: 0,
+    events: [],
+    terminalTasks: [],
+    children: [],
+  };
+}
+
 /**
- * 确定性 8 态环节检测机（彻底废除 ageMs < 45_000 猜测规则）。
+ * 确定性 8 态环节检测机（彻底废除 ageMs < 45_000 猜测规则，精准识别多级协同与二次唤醒）。
  */
 export function detectAgentPhase({
   rows = [],
   depth = 0,
+  parentId = null,
   lastStepMs = NaN,
+  lastActivityMs = NaN,
   unresolvedErrorCount = 0,
   hasActiveNonDaemonTerm = false,
   hasRunningChildren = false,
@@ -658,7 +794,8 @@ export function detectAgentPhase({
     }
   }
 
-  const ageMs = Number.isFinite(lastStepMs) ? Math.max(0, nowMs - lastStepMs) : Infinity;
+  const effectiveLastMs = Number.isFinite(lastActivityMs) ? lastActivityMs : lastStepMs;
+  const ageMs = Number.isFinite(effectiveLastMs) ? Math.max(0, nowMs - effectiveLastMs) : Infinity;
 
   let lastPlannerIdx = -1;
   for (let i = safeRows.length - 1; i >= 0; i--) {
@@ -669,7 +806,7 @@ export function detectAgentPhase({
   }
 
   if (lastPlannerIdx === -1) {
-    return phaseResult(ageMs < 180_000 ? 'thinking' : unresolvedErrorCount > 0 ? 'error' : 'done');
+    return phaseResult(ageMs < THINKING_STALE_MS ? 'thinking' : unresolvedErrorCount > 0 ? 'error' : 'done');
   }
 
   const lastPlanner = safeRows[lastPlannerIdx];
@@ -677,10 +814,12 @@ export function detectAgentPhase({
   let hasWakeup = false;
   for (let j = lastPlannerIdx + 1; j < safeRows.length; j++) {
     const r = safeRows[j];
+    const rMs = r?.created_at ? Date.parse(r.created_at) : NaN;
+    const wakeupAgeMs = Number.isFinite(rMs) ? Math.max(0, nowMs - Math.max(rMs, effectiveLastMs || 0)) : ageMs;
     if (r?.type === 'USER_INPUT') {
-      hasWakeup = ageMs < 180_000;
+      if (wakeupAgeMs < THINKING_STALE_MS) hasWakeup = true;
     } else if (r?.type === 'SYSTEM_MESSAGE' && typeof r.content === 'string') {
-      if (!/\bstill running\b/i.test(r.content) && ageMs < 180_000) {
+      if (!NON_CALLBACK_SYS_RE.test(r.content) && wakeupAgeMs < THINKING_STALE_MS) {
         hasWakeup = true;
       }
     }
@@ -688,12 +827,12 @@ export function detectAgentPhase({
 
   if (calls.length === 0) {
     const pStatus = String(lastPlanner.status || '').toUpperCase();
-    if ((pStatus === 'RUNNING' || pStatus === 'PENDING') && ageMs < 180_000) {
+    if ((pStatus === 'RUNNING' || pStatus === 'PENDING') && ageMs < THINKING_STALE_MS) {
       return phaseResult('thinking');
     }
-    if (hasWakeup) return phaseResult('thinking');
     if (hasActiveNonDaemonTerm) return phaseResult('terminal');
     if (hasRunningChildren) return phaseResult('delegating');
+    if (hasWakeup) return phaseResult('thinking');
     return phaseResult(unresolvedErrorCount > 0 ? 'error' : 'done');
   }
 
@@ -716,16 +855,35 @@ export function detectAgentPhase({
     }
   }
 
-  if (pendingCalls.length > 0 && ageMs < 10 * 60_000) {
+  if (pendingCalls.length > 0 && ageMs < THINKING_STALE_MS) {
     return phaseResult(classifyPhaseFromToolCalls(pendingCalls));
   }
 
-  if (depth > 0 && calls.some((c) => c.name === 'send_message') && !hasWakeup) {
-    return phaseResult(unresolvedErrorCount > 0 ? 'error' : 'done');
-  }
+  // 活跃终端与子代理优先级高于历史 send_message 判定
   if (hasActiveNonDaemonTerm) return phaseResult('terminal');
   if (hasRunningChildren && !hasWakeup) return phaseResult('delegating');
-  if (ageMs < 180_000) return phaseResult('thinking');
+
+  const nonMetaCalls = calls.filter((c) => c && !META_STATE_TOOLS.has(c.name));
+  const isSendToParent = (c) => {
+    if (!c || c.name !== 'send_message') return false;
+    const recipient = String(unwrapToolArgs(c.args).Recipient || '').trim();
+    if (parentId) {
+      return Boolean(recipient) && recipient.toLowerCase() === parentId.toLowerCase();
+    }
+    return !recipient;
+  };
+  const hasOutwardDelegate = nonMetaCalls.some(
+    (c) =>
+      c.name === 'invoke_subagent' ||
+      c.name === 'swarm' ||
+      c.name === 'run_workflow' ||
+      (c.name === 'send_message' && !isSendToParent(c))
+  );
+  if (depth > 0 && !hasWakeup && nonMetaCalls.some(isSendToParent) && !hasOutwardDelegate) {
+    return phaseResult(unresolvedErrorCount > 0 ? 'error' : 'done');
+  }
+
+  if (ageMs < THINKING_STALE_MS) return phaseResult('thinking');
   return phaseResult(unresolvedErrorCount > 0 ? 'error' : 'done');
 }
 
@@ -796,23 +954,58 @@ function enrichRunningTasksWithPs(runningTasks) {
   }
 }
 
-function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited, quotaDir) {
-  if (visited.has(convId) || depth > 5) return null;
-  visited.add(convId);
+function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited, quotaDir, childIndexByParent = null) {
+  if (visited.has(convId) || depth > 8) return null;
 
   const logPath = join(brainDir, convId, '.system_generated', 'logs', 'transcript.jsonl');
   const rows = readTranscriptRows(logPath);
   if (rows.length === 0) return null;
 
-  const callbackMsBySender = new Map();
+  visited.add(convId);
+
+  // 预处理：记录每个子代理最后一次非进度 SYSTEM_MESSAGE 回调，以及最后一次通过 send_message 发给每个 Recipient 的时间与行号
+  const lastCallbackBySender = new Map();
+  const lastSentByRecipient = new Map();
   const sysMessages = [];
-  for (const r of rows) {
+  for (let idx = 0; idx < rows.length; idx++) {
+    const r = rows[idx];
+    const rowTs = r?.created_at ? Date.parse(r.created_at) : NaN;
     if (r?.type === 'SYSTEM_MESSAGE' && typeof r.content === 'string') {
-      const ts = r.created_at ? Date.parse(r.created_at) : NaN;
-      sysMessages.push({ content: r.content, ts });
-      const m = r.content.match(SENDER_RE);
-      if (m && Number.isFinite(ts)) {
-        callbackMsBySender.set(m[1], ts);
+      sysMessages.push({ content: r.content, ts: rowTs });
+      if (!NON_CALLBACK_SYS_RE.test(r.content)) {
+        const m = r.content.match(SENDER_RE);
+        if (m && m[1]) {
+          const prev = lastCallbackBySender.get(m[1]);
+          const tsVal = Number.isFinite(rowTs) ? rowTs : (prev?.ts ?? 0);
+          lastCallbackBySender.set(m[1], { ts: tsVal, rowIndex: idx });
+        }
+      }
+    } else if (r?.type === 'PLANNER_RESPONSE' && Array.isArray(r.tool_calls)) {
+      const hasSendCall = r.tool_calls.some((tc) => tc?.name === 'send_message');
+      if (!hasSendCall) continue;
+      let effectiveCalls = r.tool_calls;
+      const isTrunc = Array.isArray(r.truncated_fields) && r.truncated_fields.includes('tool_calls');
+      if (isTrunc && r.__lineNo !== undefined) {
+        const fullRow = readFullTranscriptRow(brainDir, convId, r.__lineNo);
+        if (Array.isArray(fullRow?.tool_calls)) effectiveCalls = fullRow.tool_calls;
+      }
+      const generics = [];
+      for (let j = idx + 1; j < rows.length && generics.length < effectiveCalls.length; j++) {
+        const next = rows[j];
+        if (next.type === 'PLANNER_RESPONSE' || next.type === 'USER_INPUT') break;
+        if (next.type === 'SYSTEM_MESSAGE') continue;
+        if (next.type === 'GENERIC') generics.push(next);
+      }
+      for (let k = 0; k < effectiveCalls.length; k++) {
+        const tc = effectiveCalls[k];
+        if (tc?.name !== 'send_message') continue;
+        const tArgs = unwrapToolArgs(tc.args);
+        const recipient = String(tArgs.Recipient || '').trim();
+        if (!recipient) continue;
+        const genText = typeof generics[k]?.content === 'string' ? generics[k].content : '';
+        const tTiming = parseGenericTiming(genText, Number.isFinite(rowTs) ? rowTs : 0);
+        const sendTs = tTiming.endMs || (Number.isFinite(rowTs) ? rowTs : 0);
+        lastSentByRecipient.set(recipient, { ts: sendTs, rowIndex: idx });
       }
     }
   }
@@ -823,6 +1016,7 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
   let totalOutputTokens = 0;
   let firstStepMs = NaN;
   let lastStepMs = NaN;
+  let lastActivityMs = NaN;
   let latestFocus = '';
   let assistantTail = '';
   let lastActionLabel = '';
@@ -834,6 +1028,7 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
   const terminalByTaskId = new Map();
   const children = [];
   const childEventsById = new Map();
+  const pendingPlaceholders = [];
   const killedSubagentIds = new Set();
   const subagentListSnapshots = [];
   const backgroundedCallKeys = new Set();
@@ -845,6 +1040,7 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
     if (Number.isFinite(rowMs)) {
       if (!Number.isFinite(firstStepMs)) firstStepMs = rowMs;
       lastStepMs = rowMs;
+      if (!Number.isFinite(lastActivityMs) || rowMs > lastActivityMs) lastActivityMs = rowMs;
     }
     if (row.status) lastRowStatus = String(row.status);
 
@@ -918,6 +1114,9 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
       }
 
       const timing = parseGenericTiming(genText, Number.isFinite(rowMs) ? rowMs : 0);
+      if (Number.isFinite(timing.endMs) && timing.endMs > 0 && (!Number.isFinite(lastActivityMs) || timing.endMs > lastActivityMs)) {
+        lastActivityMs = timing.endMs;
+      }
       let isError = false;
       let exitCode = null;
       const exitMatch = genText.match(EXIT_CODE_RE);
@@ -944,8 +1143,16 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
         } else if (subAct === 'kill_all') {
           for (const cid of spawnedChildIds) killedSubagentIds.add(cid);
         } else if (subAct === 'list' && String(gen?.status || '').toUpperCase() === 'DONE' && genText) {
+          const isTruncatedList =
+            (Array.isArray(gen?.truncated_fields) && gen.truncated_fields.length > 0) ||
+            /<truncated\b/i.test(genText);
           if (/(?:active subagent|no active subagent)/i.test(genText)) {
-            subagentListSnapshots.push({ ts: timing.endMs || rowMs || 0, rowIndex: i, content: genText });
+            subagentListSnapshots.push({
+              ts: timing.endMs || rowMs || 0,
+              rowIndex: i,
+              content: genText,
+              truncated: isTruncatedList,
+            });
           }
         }
       }
@@ -1203,34 +1410,32 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
       };
 
       if (call.name === 'invoke_subagent') {
-        const cm = genText.match(CHILD_CONV_RE);
-        const lm = genText.match(CHILD_LOG_RE);
+        let matchText = genText;
+        let cm = matchText.match(CHILD_CONV_RE);
+        let lm = matchText.match(CHILD_LOG_RE);
+        if (!cm && !lm && Array.isArray(gen?.truncated_fields) && gen.truncated_fields.length > 0 && gen.__lineNo !== undefined) {
+          const fullGen = readFullTranscriptRow(brainDir, convId, gen.__lineNo);
+          if (typeof fullGen?.content === 'string') {
+            matchText = fullGen.content;
+            cm = matchText.match(CHILD_CONV_RE);
+            lm = matchText.match(CHILD_LOG_RE);
+          }
+        }
         const childId = cm?.[1] || (lm?.[1] ? basename(join(lm[1], '..', '..', '..')) : '');
         if (childId && CONV_ID_RE.test(childId)) {
           ev.childId = childId;
           spawnedChildIds.add(childId);
           const childRole = String(args.Role || args.TypeName || 'Subagent');
-          const childNode = parseSingleAgent(childId, brainDir, childRole, convId, depth + 1, visited, quotaDir);
+          const dispatchMs = timing.startMs || (Number.isFinite(rowMs) ? rowMs : Date.now());
+          const childNode = parseSingleAgent(childId, brainDir, childRole, convId, depth + 1, visited, quotaDir, childIndexByParent);
           if (childNode) {
-            const cbMs = callbackMsBySender.get(childId);
-            const dispatchMs = timing.startMs || childNode.firstStepMs;
-            if (cbMs && Number.isFinite(dispatchMs)) {
-              ev.endMs = cbMs;
-              ev.durationMs = Math.max(0, cbMs - dispatchMs);
-              const fin = phaseResult(childNode.unresolvedErrorCount > 0 ? 'error' : 'done');
-              childNode.state = fin.state;
-              childNode.phase = fin.phase;
-              childNode.phaseLabel = fin.phaseLabel;
-              childNode.phaseShortLabel = fin.phaseShortLabel;
-              ev.childStatus = childNode.state;
-            } else {
-              ev.endMs = childNode.lastStepMs || timing.endMs;
-              ev.durationMs = Math.max(0, ev.endMs - dispatchMs);
-              // 不再强行写死 'running'，保留子代理自身 detectAgentPhase 算出的真实状态
-              ev.childStatus = childNode.state;
-            }
+            ev.endMs = Math.max(childNode.lastActivityMs || childNode.lastStepMs || timing.endMs || dispatchMs, dispatchMs);
+            ev.durationMs = Math.max(0, ev.endMs - dispatchMs);
+            ev.childStatus = childNode.state;
             children.push(childNode);
             childEventsById.set(childId, { ev, dispatchRowIndex: i, dispatchMs });
+          } else if (!visited.has(childId)) {
+            pendingPlaceholders.push({ childId, role: childRole, ev, dispatchRowIndex: i, dispatchMs });
           }
         }
       }
@@ -1239,19 +1444,117 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
     }
   }
 
-  // 后置收敛：若子代理被 manage_subagents(kill/kill_all) 终止，或后续 list 快照中已不存在，强制归为终态
+  // 使用受限 mtimeMs 补全 lastActivityMs（仅当差距 <= MTIME_MAX_SKEW_MS，防止历史 fixture 被污染）
+  try {
+    const st = statSync(logPath);
+    const mtimeMs = st.mtimeMs;
+    if (Number.isFinite(mtimeMs) && mtimeMs > 0) {
+      if (!Number.isFinite(lastActivityMs)) {
+        lastActivityMs = mtimeMs;
+      } else if (mtimeMs > lastActivityMs && mtimeMs - lastActivityMs <= MTIME_MAX_SKEW_MS) {
+        lastActivityMs = mtimeMs;
+      }
+    }
+  } catch {
+    // 忽略
+  }
+
+  // 为刚派发但 transcript 尚未落盘的子代理生成占位运行节点
+  for (const ph of pendingPlaceholders) {
+    const hasCb = lastCallbackBySender.has(ph.childId);
+    const isKilled = killedSubagentIds.has(ph.childId);
+    const phAge = Number.isFinite(ph.dispatchMs) ? Math.max(0, Date.now() - ph.dispatchMs) : Infinity;
+    if (!hasCb && !isKilled && phAge < THINKING_STALE_MS) {
+      const placeholder = createPlaceholderRunningChild({
+        childId: ph.childId,
+        parentId: convId,
+        role: ph.role,
+        depth: depth + 1,
+        dispatchMs: ph.dispatchMs,
+      });
+      visited.add(ph.childId);
+      ph.ev.childStatus = 'running';
+      children.push(placeholder);
+      childEventsById.set(ph.childId, { ev: ph.ev, dispatchRowIndex: ph.dispatchRowIndex, dispatchMs: ph.dispatchMs });
+    }
+  }
+
+  // 反向目录补漏：挂载未被 invoke_subagent 正则捕获到的子代理（如 swarm / run_workflow / 输出截断）
+  const discoveredKids = childIndexByParent?.get(convId) || [];
+  for (const dk of discoveredKids) {
+    if (visited.has(dk.childId) || spawnedChildIds.has(dk.childId)) continue;
+    const roleGuess = `Subagent (${dk.childId.slice(0, 6)})`;
+    const childNode = parseSingleAgent(dk.childId, brainDir, roleGuess, convId, depth + 1, visited, quotaDir, childIndexByParent);
+    if (childNode) {
+      spawnedChildIds.add(dk.childId);
+      children.push(childNode);
+      childEventsById.set(dk.childId, {
+        ev: null,
+        dispatchRowIndex: -1,
+        dispatchMs: childNode.firstStepMs || dk.mtimeMs || 0,
+      });
+    }
+  }
+
+  // 统一子代理状态结算：修复历史 callback 永久锁死 done 的致命问题
   for (const ch of children) {
-    if (callbackMsBySender.has(ch.id)) continue;
     const meta = childEventsById.get(ch.id);
+    const lastCb = lastCallbackBySender.get(ch.id);
+    const lastSent = lastSentByRecipient.get(ch.id);
+    const dispatchMs = meta?.dispatchMs || ch.firstStepMs || 0;
+    const childLastAct = Number.isFinite(ch.lastActivityMs) ? ch.lastActivityMs : ch.lastStepMs;
+
+    const rewokenAfterCb = Boolean(lastSent && (!lastCb || lastSent.rowIndex > lastCb.rowIndex));
+    const activeAfterCb = Boolean(lastCb && Number.isFinite(childLastAct) && childLastAct > lastCb.ts + 2000);
+    const childHasRunningTerm = (ch.terminalTasks || []).some((t) => t.state === 'running' && t.mode !== 'daemon');
+    const childHasRunningKids = hasRunningDescendant(ch);
+    const latestEventRowIdx = Math.max(meta?.dispatchRowIndex ?? -1, lastSent?.rowIndex ?? -1);
     const missingInLaterList = subagentListSnapshots.some(
-      (snap) => (!meta || snap.rowIndex > meta.dispatchRowIndex) && !snap.content.includes(ch.id)
+      (snap) =>
+        !snap.truncated &&
+        snap.rowIndex > latestEventRowIdx &&
+        !snap.content.includes(ch.id) &&
+        (!Number.isFinite(childLastAct) || childLastAct <= snap.ts + 2000)
     );
-    if (killedSubagentIds.has(ch.id) || missingInLaterList) {
+
+    if (killedSubagentIds.has(ch.id) || ((!lastCb || rewokenAfterCb) && missingInLaterList)) {
       ch.state = 'done';
       ch.phase = 'done';
       ch.phaseLabel = '已终止';
       ch.phaseShortLabel = '已终止';
       if (meta?.ev) meta.ev.childStatus = 'done';
+    } else if (lastCb && !rewokenAfterCb && !activeAfterCb && !childHasRunningTerm && !childHasRunningKids) {
+      const fin = phaseResult(ch.unresolvedErrorCount > 0 ? 'error' : 'done');
+      ch.state = fin.state;
+      ch.phase = fin.phase;
+      ch.phaseLabel = fin.phaseLabel;
+      ch.phaseShortLabel = fin.phaseShortLabel;
+      if (meta?.ev) {
+        meta.ev.endMs = Math.max(lastCb.ts, childLastAct || 0, dispatchMs);
+        meta.ev.durationMs = Math.max(0, meta.ev.endMs - dispatchMs);
+        meta.ev.childStatus = ch.state;
+      }
+    } else if (
+      rewokenAfterCb &&
+      ch.state !== 'running' &&
+      (!Number.isFinite(childLastAct) || childLastAct < lastSent.ts - 1000) &&
+      Date.now() - lastSent.ts < THINKING_STALE_MS
+    ) {
+      const wake = phaseResult('thinking');
+      ch.state = wake.state;
+      ch.phase = wake.phase;
+      ch.phaseLabel = wake.phaseLabel;
+      ch.phaseShortLabel = wake.phaseShortLabel;
+      if (!ch.latestFocus) ch.latestFocus = '收到新指令，正在处理…';
+      if (meta?.ev) {
+        meta.ev.endMs = Math.max(lastSent.ts, childLastAct || 0, dispatchMs);
+        meta.ev.durationMs = Math.max(0, meta.ev.endMs - dispatchMs);
+        meta.ev.childStatus = 'running';
+      }
+    } else if (meta?.ev) {
+      meta.ev.endMs = Math.max(lastCb?.ts || 0, childLastAct || ch.lastStepMs || 0, dispatchMs);
+      meta.ev.durationMs = Math.max(0, meta.ev.endMs - dispatchMs);
+      meta.ev.childStatus = ch.state;
     }
   }
 
@@ -1272,7 +1575,7 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
   }
 
   const activeNonDaemonTerm = terminalTasks.find((t) => t.state === 'running' && t.mode !== 'daemon') || null;
-  const activeTaskLabel = activeNonDaemonTerm
+  let activeTaskLabel = activeNonDaemonTerm
     ? `>_ ${activeNonDaemonTerm.title.slice(0, 22)}${activeNonDaemonTerm.progressLabel ? ` · ${activeNonDaemonTerm.progressLabel}` : ''}`
     : '';
 
@@ -1281,7 +1584,9 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
   const phaseInfo = detectAgentPhase({
     rows,
     depth,
+    parentId,
     lastStepMs,
+    lastActivityMs,
     unresolvedErrorCount,
     hasActiveNonDaemonTerm: Boolean(activeNonDaemonTerm),
     hasRunningChildren: children.some((c) => c.state === 'running'),
@@ -1289,7 +1594,7 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
     backgroundedCallKeys,
   });
 
-  return {
+  const node = {
     id: convId,
     parentId,
     role: roleLabel,
@@ -1306,6 +1611,7 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
     phaseShortLabel: phaseInfo.phaseShortLabel,
     firstStepMs: Number.isFinite(firstStepMs) ? firstStepMs : 0,
     lastStepMs: Number.isFinite(lastStepMs) ? lastStepMs : 0,
+    lastActivityMs: Number.isFinite(lastActivityMs) ? lastActivityMs : (Number.isFinite(lastStepMs) ? lastStepMs : 0),
     wallMs,
     quotaElapsedMs,
     tokens: {
@@ -1321,6 +1627,88 @@ function parseSingleAgent(convId, brainDir, roleLabel, parentId, depth, visited,
     terminalTasks,
     children,
   };
+
+  if (node.phase === 'delegating' && !activeNonDaemonTerm) {
+    node.activeTaskLabel = formatDelegatingLabel(node);
+  }
+
+  return node;
+}
+
+/**
+ * 自底向上使用权威 ConversationService runState 校准代理树状态。
+ */
+export function applyLiveRunStates(rootNode, liveRunStates) {
+  if (!rootNode) return rootNode;
+  const stateMap = liveRunStates instanceof Map ? liveRunStates : new Map();
+
+  const walk = (node) => {
+    for (const ch of node.children || []) {
+      walk(ch);
+    }
+
+    const hasRunningKids = (node.children || []).some((c) => c.state === 'running');
+    const hasRunningTerm = (node.terminalTasks || []).some((t) => t.state === 'running' && t.mode !== 'daemon');
+    const rs = stateMap.get(node.id);
+
+    if (rs === 'RUN_STATE_RUNNING') {
+      if (node.state !== 'running') {
+        const nextPhase = phaseResult(hasRunningTerm ? 'terminal' : hasRunningKids ? 'delegating' : 'thinking');
+        node.state = nextPhase.state;
+        node.phase = nextPhase.phase;
+        node.phaseLabel = nextPhase.phaseLabel;
+        node.phaseShortLabel = nextPhase.phaseShortLabel;
+      }
+    } else if (rs === 'RUN_STATE_CANCELLING') {
+      node.state = 'done';
+      node.phase = 'done';
+      node.phaseLabel = '已终止';
+      node.phaseShortLabel = '已终止';
+    } else if (rs === 'RUN_STATE_IDLE') {
+      if (hasRunningKids) {
+        const del = phaseResult('delegating');
+        node.state = del.state;
+        node.phase = del.phase;
+        node.phaseLabel = del.phaseLabel;
+        node.phaseShortLabel = del.phaseShortLabel;
+      } else if (hasRunningTerm) {
+        const term = phaseResult('terminal');
+        node.state = term.state;
+        node.phase = term.phase;
+        node.phaseLabel = term.phaseLabel;
+        node.phaseShortLabel = term.phaseShortLabel;
+      } else {
+        const fin = phaseResult(node.unresolvedErrorCount > 0 ? 'error' : 'done');
+        node.state = fin.state;
+        node.phase = fin.phase;
+        node.phaseLabel = fin.phaseLabel;
+        node.phaseShortLabel = fin.phaseShortLabel;
+      }
+    } else if (hasRunningKids && node.state !== 'running') {
+      const del = phaseResult('delegating');
+      node.state = del.state;
+      node.phase = del.phase;
+      node.phaseLabel = del.phaseLabel;
+      node.phaseShortLabel = del.phaseShortLabel;
+    }
+
+    if (node.phase === 'delegating' && !hasRunningTerm) {
+      node.activeTaskLabel = formatDelegatingLabel(node);
+    } else if (node.phase !== 'delegating' && !hasRunningTerm) {
+      node.activeTaskLabel = '';
+    }
+
+    // 同步父事件中的 childStatus
+    const childStatusById = new Map((node.children || []).map((c) => [c.id, c.state]));
+    for (const ev of node.events || []) {
+      if (ev.childId && childStatusById.has(ev.childId)) {
+        ev.childStatus = childStatusById.get(ev.childId);
+      }
+    }
+  };
+
+  walk(rootNode);
+  return rootNode;
 }
 
 function flattenAgents(node, out = []) {
@@ -1394,10 +1782,11 @@ function formatGroupSummary(category, count) {
   return `执行了 ${count} 次操作`;
 }
 
-export function buildSessionDag(rootIdInput, brainDir = resolveBrainDir(), quotaDir = resolveQuotaTelemetryDir()) {
+export function buildSessionDag(rootIdInput, brainDir = resolveBrainDir(), quotaDir = resolveQuotaTelemetryDir(), options = {}) {
   const rootId = resolveRootConversationId(rootIdInput, brainDir);
   const visited = new Set();
-  const rootNode = parseSingleAgent(rootId, brainDir, '主代理 (Root)', null, 0, visited, quotaDir);
+  const childIndexByParent = buildChildIndexByParent(brainDir, Date.now() - CHILD_SCAN_WINDOW_MS);
+  const rootNode = parseSingleAgent(rootId, brainDir, '主代理 (Root)', null, 0, visited, quotaDir, childIndexByParent);
 
   if (!rootNode) {
     return {
@@ -1416,6 +1805,7 @@ export function buildSessionDag(rootIdInput, brainDir = resolveBrainDir(), quota
         totalCacheReadTokens: 0,
         quotaConnected: false,
         runningTerminalCount: 0,
+        runningAgentCount: 0,
         dominantPhase: 'done',
       },
       agents: [],
@@ -1428,6 +1818,8 @@ export function buildSessionDag(rootIdInput, brainDir = resolveBrainDir(), quota
       groupedTimeline: [],
     };
   }
+
+  applyLiveRunStates(rootNode, options?.liveRunStates);
 
   const allAgents = flattenAgents(rootNode);
   const allEvents = allAgents.flatMap((a) => a.events);
@@ -1601,6 +1993,7 @@ export function buildSessionDag(rootIdInput, brainDir = resolveBrainDir(), quota
       totalCacheReadTokens: totalCacheRead,
       quotaConnected,
       runningTerminalCount: activeTerminals.length,
+      runningAgentCount: allAgents.filter((a) => a.state === 'running').length,
       dominantPhase,
     },
     agents: agentsMeta,

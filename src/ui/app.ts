@@ -129,6 +129,7 @@ interface SessionDag {
     touchedFileCount: number;
     totalTokens: number;
     runningTerminalCount?: number;
+    runningAgentCount?: number;
     dominantPhase?: AgentPhase;
   };
   agents: AgentMeta[];
@@ -199,9 +200,11 @@ let expandedGroupIds = new Set<string>();
 let expandedFiles = new Set<string>();
 let expandedTermIds = new Set<string>();
 let termTailCache = new Map<string, string>();
-let livePolling = false;
+let livePolling = true;
 let pollTimer: number | null = null;
 let pollIntervalMs = 0;
+let pollInFlight = false;
+let focusRunningCursor = 0;
 let tickTimer: number | null = null;
 let phaseLegendOpen = false;
 let previewPhase: AgentPhase | '' = '';
@@ -490,7 +493,7 @@ function applyCanvasTransformOnly(): void {
 function computeDagDigest(d: SessionDag | null): string {
   if (!d) return '';
   const agentsSig = (d.agents || [])
-    .map((a) => `${a.id}:${a.state}:${a.phase || ''}:${a.phaseShortLabel || ''}:${a.totalTokens}:${a.activeTaskLabel || ''}:${a.latestFocus || ''}:${a.lastActionLabel || ''}`)
+    .map((a) => `${a.id}:${a.state}:${a.phase || ''}:${a.phaseLabel || ''}:${a.phaseShortLabel || ''}:${a.toolCalls}:${a.totalTokens}:${a.activeTaskLabel || ''}:${a.latestFocus || ''}:${a.lastActionLabel || ''}`)
     .join('|');
   const term = d.terminalTasks;
   const termSig = term
@@ -506,6 +509,7 @@ function computeDagDigest(d: SessionDag | null): string {
     d.summary?.totalTokens ?? 0,
     d.summary?.retryCount ?? 0,
     d.summary?.unresolvedErrorCount ?? 0,
+    d.summary?.runningAgentCount ?? 0,
     d.summary?.dominantPhase || '',
     agentsSig,
     termSig,
@@ -578,7 +582,7 @@ function syncTimers(): void {
   const hasRunningNonDaemonTerm = (dag?.terminalTasks?.nonDaemonRunningCount ?? 0) > 0;
   const hasRunningAgent = Boolean(dag?.agents?.some((a) => a.state === 'running'));
   const shouldPoll = livePolling || hasRunningNonDaemonTerm || hasRunningAgent;
-  const targetIntervalMs = hasRunningNonDaemonTerm || hasRunningAgent ? 1800 : 3500;
+  const targetIntervalMs = hasRunningNonDaemonTerm || hasRunningAgent ? 1800 : 4000;
 
   if (shouldPoll && (pollTimer === null || pollIntervalMs !== targetIntervalMs)) {
     if (pollTimer !== null) {
@@ -587,17 +591,22 @@ function syncTimers(): void {
     }
     pollIntervalMs = targetIntervalMs;
     pollTimer = window.setInterval(() => {
-      if (!dag) return;
-      void callAppTool('app_get_session_dag', { conversationId: dag.rootId }).then(() => {
-        syncTimers();
-        const nextDigest = computeDagDigest(dag);
-        if (nextDigest === lastRenderedDigest) return;
-        if (isUserBusyInteracting()) {
-          scheduleDeferredRender();
-          return;
-        }
-        render();
-      });
+      if (!dag || document.hidden || pollInFlight) return;
+      pollInFlight = true;
+      void callAppTool('app_get_session_dag', { conversationId: dag.rootId })
+        .then(() => {
+          syncTimers();
+          const nextDigest = computeDagDigest(dag);
+          if (nextDigest === lastRenderedDigest) return;
+          if (isUserBusyInteracting()) {
+            scheduleDeferredRender();
+            return;
+          }
+          render();
+        })
+        .finally(() => {
+          pollInFlight = false;
+        });
     }, targetIntervalMs);
   } else if (!shouldPoll && pollTimer !== null) {
     clearInterval(pollTimer);
@@ -940,6 +949,7 @@ function render(): void {
   const maxDur = Math.max(1000, ...filteredTimeline.map((x) => x.durationMs || 0));
   const slowIds = new Set(dag.slowestTop3.map((x) => x.id));
   const selectedAgent = dag.agents.find((a) => a.id === selectedAgentId);
+  const runningAgents = dag.agents.filter((a) => a.state === 'running');
   const topActiveTask = termData.active[0];
 
   root.innerHTML = `
@@ -969,8 +979,8 @@ function render(): void {
               : ''
           }
         </div>
-        <button class="mc-btn mc-btn-sm ${livePolling ? 'active' : ''}" data-action="toggle-live" title="实时轮询最新会话与终端进度">
-          <span class="mc-dot ${livePolling || termData.runningCount > 0 ? 'running' : 'idle'}" style="width:5px;height:5px;"></span>${livePolling ? '追踪' : '实时'}
+        <button class="mc-btn mc-btn-sm ${livePolling ? 'active' : ''}" data-action="toggle-live" title="${livePolling ? '点击暂停自动实时追踪' : '点击恢复自动实时追踪'}">
+          <span class="mc-dot ${livePolling || termData.runningCount > 0 || runningAgents.length > 0 ? 'running' : 'idle'}" style="width:5px;height:5px;"></span>${livePolling ? '追踪中' : '已暂停'}
         </button>
         <button class="mc-btn mc-btn-icon" data-action="refresh" title="刷新">${ICON.refresh}</button>
       </div>
@@ -978,6 +988,11 @@ function render(): void {
       <div class="mc-kpi-strip">
         <span class="mc-kpi-pill">耗时 <strong>${fmtMs(s.wallMs)}</strong></span>
         <span class="mc-kpi-pill">集群 <strong>${s.agentCount}</strong> 代理</span>
+        ${
+          runningAgents.length > 0
+            ? `<button class="mc-kpi-pill running" data-action="focus-running" title="点击循环定位正在活动的子代理"><span class="mc-dot" data-phase="${effectiveHeroPhase}" style="width:5px;height:5px;"></span>活动中 <strong>${runningAgents.length}</strong></button>`
+            : ''
+        }
         <span class="mc-kpi-pill">Token <strong>${fmtTokens(s.totalTokens)}</strong></span>
         <span class="mc-kpi-pill ${s.unresolvedErrorCount > 0 ? 'danger' : s.retryCount > 0 ? 'warn' : 'ok'}">重试/错 <strong>${s.retryCount}/${s.unresolvedErrorCount}</strong></span>
         ${
@@ -1336,6 +1351,21 @@ function bindEvents(root: HTMLElement, layout: { boxes: Map<string, LayoutBox>; 
         livePolling = !livePolling;
         syncTimers();
         render();
+      } else if (action === 'focus-running') {
+        const activeList = (dag?.agents || []).filter((a) => a.state === 'running');
+        if (activeList.length > 0) {
+          const ordered = [...activeList].sort((a, b) => {
+            const aLeaf = a.phase !== 'delegating' ? 0 : 1;
+            const bLeaf = b.phase !== 'delegating' ? 0 : 1;
+            if (aLeaf !== bLeaf) return aLeaf - bLeaf;
+            return b.depth - a.depth;
+          });
+          const picked = ordered[focusRunningCursor % ordered.length];
+          focusRunningCursor = (focusRunningCursor + 1) % ordered.length;
+          selectedAgentId = picked.id;
+          if (activeTab === 'distill') void refreshGoldenTrace();
+          else render();
+        }
       } else if (action === 'jump-terminals') {
         drawerCollapsed = false;
         activeTab = 'terminals';

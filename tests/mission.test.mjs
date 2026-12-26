@@ -6,6 +6,7 @@ import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
+  applyLiveRunStates,
   buildSessionDag,
   detectAgentPhase,
   extractCleanUserPrompt,
@@ -436,6 +437,287 @@ test('detectAgentPhase accurately distinguishes all 6 active phases and terminal
     }).phase,
     'error'
   );
+});
+
+test('Regression: 4-level teamwork multi-round send_message wakeup propagates running/delegating upward', () => {
+  const brainDir = mkdtempSync(join(tmpdir(), 'mc-teamwork-'));
+  const rootId = '11111111-1111-4111-8111-111111111111';
+  const l1Id = '22222222-2222-4222-8222-222222222222';
+  const l2Id = '33333333-3333-4333-8333-333333333333';
+  const engId = '44444444-4444-4444-8444-444444444444';
+  const revId = '55555555-5555-4555-8555-555555555555';
+
+  const mkDir = (id) => {
+    const dir = join(brainDir, id, '.system_generated', 'logs');
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  const writeRows = (dir, rows) => {
+    writeFileSync(join(dir, 'transcript.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  };
+
+  const now = Date.now();
+  const iso = (offsetMs) => new Date(now + offsetMs).toISOString();
+
+  const rootDir = mkDir(rootId);
+  const l1Dir = mkDir(l1Id);
+  const l2Dir = mkDir(l2Id);
+  const engDir = mkDir(engId);
+  const revDir = mkDir(revId);
+
+  writeRows(rootDir, [
+    { step_index: 0, type: 'USER_INPUT', created_at: iso(-600_000), content: '执行 4 层团队协作' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-590_000), model: 'gemini-pro', tool_calls: [{ name: 'invoke_subagent', args: { Role: '"Teamwork Lead"' } }] },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: iso(-589_000), content: `Created At: ${iso(-589_000)}\nCompleted At: ${iso(-588_000)}\n{"conversationId":"${l1Id}","logAbsoluteUri":"file://${join(l1Dir, 'transcript.jsonl')}"}` },
+    // 第 1 轮历史回调
+    { step_index: 3, type: 'SYSTEM_MESSAGE', created_at: iso(-300_000), content: `[Message] sender=${l1Id} content=round1 done` },
+    // 第 2 轮向下 send_message 唤醒
+    { step_index: 4, type: 'PLANNER_RESPONSE', created_at: iso(-60_000), model: 'gemini-pro', tool_calls: [{ name: 'send_message', args: { Recipient: `"${l1Id}"`, Message: '"round2 go"' } }] },
+    { step_index: 5, type: 'GENERIC', status: 'DONE', created_at: iso(-59_000), content: `Created At: ${iso(-59_000)}\nCompleted At: ${iso(-58_000)}\nsent` },
+  ]);
+
+  writeRows(l1Dir, [
+    { step_index: 0, type: 'SYSTEM_MESSAGE', created_at: iso(-588_000), content: `[Message] sender=${rootId} content=start` },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-580_000), model: 'gemini-pro', tool_calls: [{ name: 'invoke_subagent', args: { Role: '"Project Orchestrator"' } }] },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: iso(-579_000), content: `Created At: ${iso(-579_000)}\nCompleted At: ${iso(-578_000)}\n{"conversationId":"${l2Id}","logAbsoluteUri":"file://${join(l2Dir, 'transcript.jsonl')}"}` },
+    { step_index: 3, type: 'SYSTEM_MESSAGE', created_at: iso(-310_000), content: `[Message] sender=${l2Id} content=round1 done` },
+    { step_index: 4, type: 'PLANNER_RESPONSE', created_at: iso(-301_000), model: 'gemini-pro', tool_calls: [{ name: 'send_message', args: { Recipient: `"${rootId}"`, Message: '"round1 done"' } }] },
+    { step_index: 5, type: 'GENERIC', status: 'DONE', created_at: iso(-300_500), content: `Created At: ${iso(-300_500)}\nCompleted At: ${iso(-300_000)}\nsent` },
+    { step_index: 6, type: 'SYSTEM_MESSAGE', created_at: iso(-57_000), content: `[Message] sender=${rootId} content=round2 go` },
+    { step_index: 7, type: 'PLANNER_RESPONSE', created_at: iso(-55_000), model: 'gemini-pro', tool_calls: [{ name: 'send_message', args: { Recipient: `"${l2Id}"`, Message: '"round2 go"' } }] },
+    { step_index: 8, type: 'GENERIC', status: 'DONE', created_at: iso(-54_000), content: `Created At: ${iso(-54_000)}\nCompleted At: ${iso(-53_000)}\nsent` },
+  ]);
+
+  writeRows(l2Dir, [
+    { step_index: 0, type: 'SYSTEM_MESSAGE', created_at: iso(-578_000), content: `[Message] sender=${l1Id} content=start` },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-570_000), model: 'gemini-pro', tool_calls: [
+      { name: 'invoke_subagent', args: { Role: '"UE5 C++ Core Engineer"' } },
+      { name: 'invoke_subagent', args: { Role: '"Gate2 Reviewer"' } },
+    ] },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: iso(-569_000), content: `Created At: ${iso(-569_000)}\nCompleted At: ${iso(-568_000)}\n{"conversationId":"${engId}","logAbsoluteUri":"file://${join(engDir, 'transcript.jsonl')}"}` },
+    { step_index: 3, type: 'GENERIC', status: 'DONE', created_at: iso(-569_000), content: `Created At: ${iso(-569_000)}\nCompleted At: ${iso(-568_000)}\n{"conversationId":"${revId}","logAbsoluteUri":"file://${join(revDir, 'transcript.jsonl')}"}` },
+    { step_index: 4, type: 'SYSTEM_MESSAGE', created_at: iso(-320_000), content: `[Message] sender=${engId} content=round1 done` },
+    { step_index: 5, type: 'SYSTEM_MESSAGE', created_at: iso(-315_000), content: `[Message] sender=${revId} content=round1 done` },
+    { step_index: 6, type: 'PLANNER_RESPONSE', created_at: iso(-311_000), model: 'gemini-pro', tool_calls: [{ name: 'send_message', args: { Recipient: `"${l1Id}"`, Message: '"round1 done"' } }] },
+    { step_index: 7, type: 'GENERIC', status: 'DONE', created_at: iso(-310_500), content: `Created At: ${iso(-310_500)}\nCompleted At: ${iso(-310_000)}\nsent` },
+    { step_index: 8, type: 'SYSTEM_MESSAGE', created_at: iso(-52_000), content: `[Message] sender=${l1Id} content=round2 go` },
+    { step_index: 9, type: 'PLANNER_RESPONSE', created_at: iso(-50_000), model: 'gemini-pro', tool_calls: [{ name: 'send_message', args: { Recipient: `"${engId}"`, Message: '"implement round2"' } }] },
+    { step_index: 10, type: 'GENERIC', status: 'DONE', created_at: iso(-49_000), content: `Created At: ${iso(-49_000)}\nCompleted At: ${iso(-48_000)}\nsent` },
+  ]);
+
+  writeRows(engDir, [
+    { step_index: 0, type: 'SYSTEM_MESSAGE', created_at: iso(-568_000), content: `[Message] sender=${l2Id} content=start` },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-321_000), model: 'gemini-flash', tool_calls: [{ name: 'send_message', args: { Recipient: `"${l2Id}"`, Message: '"round1 done"' } }] },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: iso(-320_500), content: `Created At: ${iso(-320_500)}\nCompleted At: ${iso(-320_000)}\nsent` },
+    { step_index: 3, type: 'SYSTEM_MESSAGE', created_at: iso(-47_000), content: `[Message] sender=${l2Id} content=implement round2` },
+    { step_index: 4, type: 'PLANNER_RESPONSE', created_at: iso(-10_000), model: 'gemini-flash', tool_calls: [{ name: 'edit_file', args: { Path: '"/ws/Core.cpp"' } }] },
+    { step_index: 5, type: 'GENERIC', status: 'RUNNING', created_at: iso(-9_000), content: `Created At: ${iso(-9_000)}\nEditing...` },
+  ]);
+
+  writeRows(revDir, [
+    { step_index: 0, type: 'SYSTEM_MESSAGE', created_at: iso(-568_000), content: `[Message] sender=${l2Id} content=start` },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-316_000), model: 'gemini-flash', tool_calls: [{ name: 'send_message', args: { Recipient: `"${l2Id}"`, Message: '"round1 done"' } }] },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: iso(-315_500), content: `Created At: ${iso(-315_500)}\nCompleted At: ${iso(-315_000)}\nsent` },
+  ]);
+
+  try {
+    const dag = buildSessionDag(rootId, brainDir, join(brainDir, 'no-quota'));
+    const byId = new Map(dag.agents.map((a) => [a.id, a]));
+    assert.equal(byId.get(engId).state, 'running');
+    assert.equal(byId.get(engId).phase, 'coding');
+    assert.equal(byId.get(revId).state, 'done');
+    assert.equal(byId.get(l2Id).state, 'running');
+    assert.equal(byId.get(l2Id).phase, 'delegating');
+    assert.ok(byId.get(l2Id).activeTaskLabel.includes('UE5 C++ Core Engineer'));
+    assert.equal(byId.get(l1Id).state, 'running');
+    assert.equal(byId.get(l1Id).phase, 'delegating');
+    assert.equal(byId.get(rootId).state, 'running');
+    assert.equal(byId.get(rootId).phase, 'delegating');
+    assert.equal(dag.summary.runningAgentCount, 4);
+    assert.equal(dag.summary.dominantPhase, 'coding');
+  } finally {
+    rmSync(brainDir, { recursive: true, force: true });
+  }
+});
+
+test('Regression: long-running tool just completed uses Completed At timestamp and stays thinking', () => {
+  const brainDir = mkdtempSync(join(tmpdir(), 'mc-completed-at-'));
+  const rootId = '66666666-6666-4666-8666-666666666666';
+  const dir = join(brainDir, rootId, '.system_generated', 'logs');
+  mkdirSync(dir, { recursive: true });
+  const now = Date.now();
+  const iso = (offsetMs) => new Date(now + offsetMs).toISOString();
+  const rows = [
+    { step_index: 0, type: 'USER_INPUT', created_at: iso(-600_000), content: '跑一个耗时任务' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-310_000), model: 'gemini-pro', tool_calls: [{ name: 'run_command', args: { CommandLine: '"sleep 300"' } }] },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: iso(-300_000), content: `Created At: ${iso(-300_000)}\nCompleted At: ${iso(-5_000)}\nCommand exited with code 0\nok` },
+  ];
+  writeFileSync(join(dir, 'transcript.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+
+  try {
+    const dag = buildSessionDag(rootId, brainDir, join(brainDir, 'no-quota'));
+    assert.equal(dag.agents[0].state, 'running');
+    assert.equal(dag.agents[0].phase, 'thinking');
+  } finally {
+    rmSync(brainDir, { recursive: true, force: true });
+  }
+});
+
+test('Regression: newly dispatched placeholder child and reverse directory discovery are mounted', () => {
+  const brainDir = mkdtempSync(join(tmpdir(), 'mc-discover-'));
+  const rootId = '77777777-7777-4777-8777-777777777777';
+  const childA = '88888888-8888-4888-8888-888888888888'; // 无 transcript
+  const childB = '99999999-9999-4999-8999-999999999999'; // 仅通过反向 sender=<rootId> 发现
+  const rootDir = join(brainDir, rootId, '.system_generated', 'logs');
+  const childBDir = join(brainDir, childB, '.system_generated', 'logs');
+  mkdirSync(rootDir, { recursive: true });
+  mkdirSync(childBDir, { recursive: true });
+
+  const now = Date.now();
+  const iso = (offsetMs) => new Date(now + offsetMs).toISOString();
+  writeFileSync(
+    join(rootDir, 'transcript.jsonl'),
+    [
+      { step_index: 0, type: 'USER_INPUT', created_at: iso(-30_000), content: '启动两个子代理' },
+      { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-20_000), model: 'gemini-pro', tool_calls: [{ name: 'invoke_subagent', args: { Role: '"Starting Worker"' } }] },
+      { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: iso(-19_000), content: `Created At: ${iso(-19_000)}\nCompleted At: ${iso(-18_000)}\n{"conversationId":"${childA}"}` },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n'
+  );
+  writeFileSync(
+    join(childBDir, 'transcript.jsonl'),
+    [
+      { step_index: 0, type: 'SYSTEM_MESSAGE', created_at: iso(-15_000), content: `[Message] sender=${rootId} content=swarm task` },
+      { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-5_000), model: 'gemini-flash', tool_calls: [{ name: 'read_file', args: { Path: '"/ws/a.ts"' } }] },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n'
+  );
+
+  try {
+    const dag = buildSessionDag(rootId, brainDir, join(brainDir, 'no-quota'));
+    const byId = new Map(dag.agents.map((a) => [a.id, a]));
+    assert.ok(byId.has(childA), 'placeholder child without transcript must appear');
+    assert.equal(byId.get(childA).state, 'running');
+    assert.equal(byId.get(childA).role, 'Starting Worker');
+    assert.ok(byId.has(childB), 'reverse-discovered child must appear');
+    assert.equal(byId.get(childB).state, 'running');
+    assert.equal(byId.get(childB).phase, 'researching');
+    assert.equal(byId.get(rootId).state, 'running');
+    assert.equal(byId.get(rootId).phase, 'delegating');
+  } finally {
+    rmSync(brainDir, { recursive: true, force: true });
+  }
+});
+
+test('Regression: truncated manage_subagents(list) does not falsely terminate active child', () => {
+  const brainDir = mkdtempSync(join(tmpdir(), 'mc-trunc-list-'));
+  const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const childId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const rootDir = join(brainDir, rootId, '.system_generated', 'logs');
+  const childDir = join(brainDir, childId, '.system_generated', 'logs');
+  mkdirSync(rootDir, { recursive: true });
+  mkdirSync(childDir, { recursive: true });
+
+  const now = Date.now();
+  const iso = (offsetMs) => new Date(now + offsetMs).toISOString();
+  writeFileSync(
+    join(rootDir, 'transcript.jsonl'),
+    [
+      { step_index: 0, type: 'USER_INPUT', created_at: iso(-60_000), content: '检查存活子代理' },
+      { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-50_000), model: 'gemini-pro', tool_calls: [{ name: 'invoke_subagent', args: { Role: '"Long Worker"' } }] },
+      { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: iso(-49_000), content: `Created At: ${iso(-49_000)}\nCompleted At: ${iso(-48_000)}\n{"conversationId":"${childId}"}` },
+      { step_index: 3, type: 'PLANNER_RESPONSE', created_at: iso(-20_000), model: 'gemini-pro', tool_calls: [{ name: 'manage_subagents', args: { Action: '"list"' } }] },
+      { step_index: 4, type: 'GENERIC', status: 'DONE', truncated_fields: ['content'], created_at: iso(-19_000), content: `Created At: ${iso(-19_000)}\nCompleted At: ${iso(-18_000)}\nActive subagents: <truncated 500 bytes>` },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n'
+  );
+  writeFileSync(
+    join(childDir, 'transcript.jsonl'),
+    [
+      { step_index: 0, type: 'SYSTEM_MESSAGE', created_at: iso(-48_000), content: `[Message] sender=${rootId} content=work` },
+      { step_index: 1, type: 'PLANNER_RESPONSE', created_at: iso(-10_000), model: 'gemini-flash', tool_calls: [{ name: 'edit_file', args: { Path: '"/ws/x.ts"' } }] },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n'
+  );
+
+  try {
+    const dag = buildSessionDag(rootId, brainDir, join(brainDir, 'no-quota'));
+    const child = dag.agents.find((a) => a.id === childId);
+    assert.ok(child);
+    assert.equal(child.state, 'running');
+    assert.equal(child.phase, 'coding');
+  } finally {
+    rmSync(brainDir, { recursive: true, force: true });
+  }
+});
+
+test('applyLiveRunStates propagates RUNNING upward through IDLE parents and converges all-IDLE cleanly', () => {
+  const mkTree = () => ({
+    id: 'root',
+    role: 'Root',
+    state: 'done',
+    phase: 'done',
+    phaseLabel: '已完成',
+    phaseShortLabel: '完成',
+    unresolvedErrorCount: 0,
+    terminalTasks: [],
+    events: [{ childId: 'l1', childStatus: 'done' }],
+    children: [
+      {
+        id: 'l1',
+        role: 'L1 Lead',
+        state: 'done',
+        phase: 'done',
+        phaseLabel: '已完成',
+        phaseShortLabel: '完成',
+        unresolvedErrorCount: 0,
+        terminalTasks: [],
+        events: [{ childId: 'l2', childStatus: 'done' }],
+        children: [
+          {
+            id: 'l2',
+            role: 'L2 Worker',
+            state: 'done',
+            phase: 'done',
+            phaseLabel: '已完成',
+            phaseShortLabel: '完成',
+            unresolvedErrorCount: 0,
+            terminalTasks: [],
+            events: [],
+            children: [],
+          },
+        ],
+      },
+    ],
+  });
+
+  const tree1 = mkTree();
+  applyLiveRunStates(
+    tree1,
+    new Map([
+      ['root', 'RUN_STATE_IDLE'],
+      ['l1', 'RUN_STATE_IDLE'],
+      ['l2', 'RUN_STATE_RUNNING'],
+    ])
+  );
+  assert.equal(tree1.children[0].children[0].state, 'running');
+  assert.equal(tree1.children[0].children[0].phase, 'thinking');
+  assert.equal(tree1.children[0].state, 'running');
+  assert.equal(tree1.children[0].phase, 'delegating');
+  assert.ok(tree1.children[0].activeTaskLabel.includes('L2 Worker'));
+  assert.equal(tree1.state, 'running');
+  assert.equal(tree1.phase, 'delegating');
+  assert.equal(tree1.events[0].childStatus, 'running');
+
+  const tree2 = tree1;
+  applyLiveRunStates(
+    tree2,
+    new Map([
+      ['root', 'RUN_STATE_IDLE'],
+      ['l1', 'RUN_STATE_IDLE'],
+      ['l2', 'RUN_STATE_IDLE'],
+    ])
+  );
+  assert.equal(tree2.children[0].children[0].state, 'done');
+  assert.equal(tree2.children[0].state, 'done');
+  assert.equal(tree2.state, 'done');
+  assert.equal(tree2.events[0].childStatus, 'done');
 });
 
 test('mission-control MCP server end-to-end smoke test', async () => {

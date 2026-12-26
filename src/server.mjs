@@ -87,6 +87,59 @@ function stripInternalDag(dag) {
   return safe;
 }
 
+async function fetchLiveRunStates(convIds = []) {
+  const addr = process.env.ANTIGRAVITY_LS_ADDRESS?.trim();
+  const token = process.env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+  if (!addr || !token || process.env.MISSION_CONTROL_BRAIN_DIR?.trim() || !Array.isArray(convIds) || convIds.length === 0) {
+    return new Map();
+  }
+  const uniqueIds = [...new Set(convIds.filter(Boolean))].slice(0, 32);
+  const url = `http://${addr}/product.v1.ConversationService/GetConversation`;
+  const result = new Map();
+  await Promise.all(
+    uniqueIds.map(async (conversationId) => {
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Connect-Protocol-Version': '1',
+            'x-antigravity-csrf-token': token,
+          },
+          body: JSON.stringify({ conversationId }),
+          signal: AbortSignal.timeout(400),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const runState = data?.state?.runState || data?.conversation?.state?.runState;
+        if (typeof runState === 'string' && runState) {
+          result.set(conversationId, runState);
+        }
+      } catch {
+        // 沙箱/端口受限或服务不可达时静默降级为纯日志推断
+      }
+    })
+  );
+  return result;
+}
+
+async function buildDagWithLiveStates(rootId, brainDir) {
+  const quotaDir = resolveQuotaTelemetryDir();
+  const initialDag = buildSessionDag(rootId, brainDir, quotaDir);
+  if (
+    !initialDag.available ||
+    process.env.MISSION_CONTROL_BRAIN_DIR?.trim() ||
+    !process.env.ANTIGRAVITY_LS_ADDRESS?.trim() ||
+    !process.env.ANTIGRAVITY_CSRF_TOKEN?.trim()
+  ) {
+    return initialDag;
+  }
+  const agentIds = (initialDag.agents || []).map((a) => a.id).filter(Boolean);
+  const liveRunStates = await fetchLiveRunStates(agentIds);
+  if (liveRunStates.size === 0) return initialDag;
+  return buildSessionDag(rootId, brainDir, quotaDir, { liveRunStates });
+}
+
 function summarizeDag(dag) {
   if (!dag.available) {
     return 'Mission Control 已就绪，当前尚无可解析的根会话日志。';
@@ -159,7 +212,7 @@ export function createMissionControlServer(dataDir = resolveDataDir()) {
     async (args = {}, extra) => {
       const brainDir = resolveBrainDir();
       const rootId = pickRootConvId(args, extra);
-      const dag = stripInternalDag(buildSessionDag(rootId, brainDir, resolveQuotaTelemetryDir()));
+      const dag = stripInternalDag(await buildDagWithLiveStates(rootId, brainDir));
       const sessions = listRootSessions(brainDir, 15);
       return {
         content: [{ type: 'text', text: summarizeDag(dag) }],
@@ -222,7 +275,7 @@ export function createMissionControlServer(dataDir = resolveDataDir()) {
     async (args = {}, extra) => {
       const brainDir = resolveBrainDir();
       const rootId = pickRootConvId(args, extra);
-      const dag = stripInternalDag(buildSessionDag(rootId, brainDir, resolveQuotaTelemetryDir()));
+      const dag = stripInternalDag(await buildDagWithLiveStates(rootId, brainDir));
       const sessions = listRootSessions(brainDir, 15);
       return { content: [{ type: 'text', text: 'ok' }], structuredContent: { dag, sessions } };
     }
